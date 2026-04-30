@@ -70,18 +70,19 @@ function UploadContent() {
       router.push(`/jobs/${job_id}`);
     } catch (err: unknown) {
       setStage("error");
-      if (
-        err &&
-        typeof err === "object" &&
-        "response" in err &&
-        (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-      ) {
-        setError(
-          (err as { response: { data: { detail: string } } }).response.data.detail
-        );
-      } else {
-        setError("Upload failed. Please try again.");
+      console.error("Upload error:", err);
+      let message = "Upload failed. Please try again.";
+      if (err && typeof err === "object" && "response" in err) {
+        const resp = (err as { response?: { data?: Record<string, unknown>; status?: number } }).response;
+        if (resp?.data?.detail) {
+          message = String(resp.data.detail);
+        } else if (resp?.status) {
+          message = `Upload failed with status ${resp.status}. Check server logs.`;
+        }
+      } else if (err instanceof Error) {
+        message = `Upload failed: ${err.message}`;
       }
+      setError(message);
     }
   }
 

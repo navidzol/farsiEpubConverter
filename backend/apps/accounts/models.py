@@ -41,6 +41,10 @@ class User(AbstractUser):
     email = models.EmailField(unique=True)
     plan = models.CharField(max_length=20, choices=PLAN_CHOICES, default="free")
     credits = models.IntegerField(default=10)
+    unlimited_access = models.BooleanField(
+        default=False,
+        help_text="Bypass all credit/page limits. For developers and assigned team members.",
+    )
     phone = models.CharField(max_length=20, blank=True, null=True)
 
     USERNAME_FIELD = "email"

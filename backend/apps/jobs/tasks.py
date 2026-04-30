@@ -1,10 +1,62 @@
+import io
 import logging
+import time
 import traceback
+
+import fitz  # PyMuPDF
+from PIL import Image
 
 from celery import shared_task
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
+
+DPI = 300
+
+
+def _download_file_bytes(storage_key):
+    """Download file from S3/MinIO into memory."""
+    from apps.files.storage import get_s3_client
+    from django.conf import settings
+
+    client = get_s3_client()
+    response = client.get_object(
+        Bucket=settings.S3_BUCKET_NAME,
+        Key=storage_key,
+    )
+    return response["Body"].read()
+
+
+def _render_pdf_page(pdf_bytes, page_number, dpi=DPI):
+    """Render a single PDF page to a PIL Image."""
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    page = doc[page_number - 1]  # 0-indexed
+    mat = fitz.Matrix(dpi / 72, dpi / 72)
+    pix = page.get_pixmap(matrix=mat)
+    img = Image.open(io.BytesIO(pix.tobytes("png")))
+    doc.close()
+    return img
+
+
+def _extract_pdf_text(pdf_bytes, page_number):
+    """Try to extract embedded text from a PDF page."""
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    page = doc[page_number - 1]
+    text = page.get_text("text")
+    doc.close()
+    return text.strip()
+
+
+def _has_meaningful_text(text):
+    """Check if extracted text is meaningful (not garbage)."""
+    if not text or len(text) < 10:
+        return False
+    # Check Persian character ratio
+    persian_chars = sum(1 for c in text if "\u0600" <= c <= "\u06FF" or "\uFB50" <= c <= "\uFDFF" or "\uFE70" <= c <= "\uFEFF")
+    alpha_chars = sum(1 for c in text if c.isalpha())
+    if alpha_chars == 0:
+        return False
+    return persian_chars / alpha_chars > 0.3 or len(text) > 50
 
 
 @shared_task(bind=True, max_retries=2, default_retry_delay=60)
@@ -13,10 +65,10 @@ def process_document(self, job_id: str):
     Main Celery task that orchestrates the full document processing pipeline.
 
     Steps:
-      1. Intake -- validate file, extract pages
-      2. OCR -- run OCR on each page
-      3. Normalization -- normalize Persian text on each page
-      4. Export -- generate EPUB output
+      1. Intake -- validate file, detect pages
+      2. OCR -- extract text (embedded or via Tesseract) per page
+      3. Normalization -- normalize Persian text
+      4. Export -- generate EPUB
     """
     from apps.jobs.models import Job, PageResult
     from apps.processing.intake import validate_file
@@ -30,7 +82,6 @@ def process_document(self, job_id: str):
         logger.error("Job %s not found", job_id)
         return
 
-    # ---- Step 0: Mark as processing ----
     job.status = "processing"
     job.started_at = timezone.now()
     job.current_stage = "intake"
@@ -39,14 +90,14 @@ def process_document(self, job_id: str):
 
     try:
         # ---- Step 1: Intake ----
-        logger.info("Job %s: starting intake", job_id)
+        logger.info("Job %s: starting intake for %s", job_id, job.file.original_filename)
         metadata = validate_file(job.file.storage_key)
 
         page_count = metadata.get("page_count", 1)
+        is_pdf = job.file.source_type == "pdf"
         job.file.page_count = page_count
         job.file.save()
 
-        # Create PageResult records
         for page_num in range(1, page_count + 1):
             PageResult.objects.create(job=job, page_number=page_num)
 
@@ -54,50 +105,76 @@ def process_document(self, job_id: str):
         job.current_stage = "ocr"
         job.save()
 
+        # Download file once
+        logger.info("Job %s: downloading file from storage", job_id)
+        file_bytes = _download_file_bytes(job.file.storage_key)
+
         # ---- Step 2: OCR per page ----
-        logger.info("Job %s: starting OCR (%d pages)", job_id, page_count)
+        logger.info("Job %s: starting OCR (%d pages, type=%s)", job_id, page_count, job.file.source_type)
         engine = TesseractEngine()
 
-        for page_result in job.pages.all():
+        for page_result in job.pages.all().order_by("page_number"):
             page_result.status = "processing"
             page_result.save()
+            start_ms = int(time.time() * 1000)
 
             try:
-                # In a full implementation, we would extract the page image
-                # from the PDF and pass it to the engine. For now, this is
-                # the integration point.
-                import time
+                text = ""
 
-                start_ms = int(time.time() * 1000)
+                if is_pdf:
+                    # Try embedded text first (searchable PDF fast path)
+                    embedded_text = _extract_pdf_text(file_bytes, page_result.page_number)
+                    if _has_meaningful_text(embedded_text):
+                        text = embedded_text
+                        page_result.engine_used = "embedded"
+                        page_result.confidence = 99.0
+                        logger.info(
+                            "Job %s: page %d used embedded text (%d chars)",
+                            job_id, page_result.page_number, len(text),
+                        )
+                    else:
+                        # Render page to image and OCR
+                        logger.info("Job %s: page %d rendering for OCR", job_id, page_result.page_number)
+                        page_image = _render_pdf_page(file_bytes, page_result.page_number)
+                        result = engine.recognize_page(page_image)
+                        text = result.text
+                        page_result.confidence = result.confidence
+                        page_result.engine_used = result.engine_name
+                        logger.info(
+                            "Job %s: page %d OCR done (%d chars, %.1f%% conf)",
+                            job_id, page_result.page_number, len(text), result.confidence,
+                        )
+                else:
+                    # Image file — single page OCR
+                    page_image = Image.open(io.BytesIO(file_bytes))
+                    result = engine.recognize_page(page_image)
+                    text = result.text
+                    page_result.confidence = result.confidence
+                    page_result.engine_used = result.engine_name
+                    logger.info(
+                        "Job %s: image OCR done (%d chars, %.1f%% conf)",
+                        job_id, len(text), result.confidence,
+                    )
 
-                # Placeholder: actual image extraction and OCR would go here
-                # result = engine.recognize_page(page_image)
-                # page_result.raw_text = result.text
-                # page_result.confidence = result.confidence
-                # page_result.engine_used = result.engine_name
-
-                page_result.raw_text = ""
-                page_result.confidence = 0.0
-                page_result.engine_used = engine.name
+                page_result.raw_text = text
                 page_result.status = "succeeded"
                 page_result.processing_ms = int(time.time() * 1000) - start_ms
+
             except Exception as page_err:
-                logger.warning(
+                logger.error(
                     "Job %s: OCR failed on page %d: %s",
-                    job_id,
-                    page_result.page_number,
-                    page_err,
+                    job_id, page_result.page_number, page_err,
                 )
                 page_result.status = "failed"
+                page_result.processing_ms = int(time.time() * 1000) - start_ms
 
             page_result.save()
 
-            # Update progress (10-70% range for OCR)
             progress = 10 + int(60 * page_result.page_number / page_count)
             job.progress_percent = min(progress, 70)
             job.save()
 
-        # ---- Step 3: Normalization per page ----
+        # ---- Step 3: Normalization ----
         logger.info("Job %s: starting normalization", job_id)
         job.current_stage = "normalization"
         job.save()

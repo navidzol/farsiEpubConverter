@@ -3,6 +3,7 @@ export interface User {
   email: string;
   plan: "free" | "starter" | "pro" | "publisher";
   credits: number;
+  unlimited_access: boolean;
 }
 
 export interface FileAsset {

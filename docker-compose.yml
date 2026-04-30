@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-farsi_epub}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-farsi_epub_dev}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT_HOST:-5436}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -18,7 +18,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT_HOST:-6381}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -34,8 +34,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${MINIO_PORT_HOST:-9010}:9000"
+      - "${MINIO_CONSOLE_PORT_HOST:-9011}:9001"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -60,7 +60,10 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    command: python manage.py runserver 0.0.0.0:8000
+    command: >
+      sh -c "python manage.py makemigrations accounts files jobs --noinput &&
+             python manage.py migrate --noinput &&
+             python manage.py runserver 0.0.0.0:8000"
     env_file:
       - .env
     ports:

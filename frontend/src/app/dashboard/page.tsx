@@ -45,9 +45,15 @@ function DashboardContent() {
             <CreditCard className="w-5 h-5 text-indigo-600" />
             <h2 className="text-lg font-semibold">Credit Balance</h2>
           </div>
-          <p className="text-3xl font-bold text-indigo-600">{user.credits}</p>
+          <p className="text-3xl font-bold text-indigo-600">
+            {user.unlimited_access ? "Unlimited" : user.credits}
+          </p>
           <p className="text-sm text-gray-500 mt-1">
-            Plan: <span className="capitalize font-medium">{user.plan}</span>
+            {user.unlimited_access ? (
+              <span className="text-green-600 font-medium">Full Access</span>
+            ) : (
+              <>Plan: <span className="capitalize font-medium">{user.plan}</span></>
+            )}
           </p>
         </div>
       )}

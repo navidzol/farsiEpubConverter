@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,6 +14,8 @@ from .serializers import (
     PageResultSerializer,
 )
 from .tasks import process_document
+
+logger = logging.getLogger(__name__)
 
 
 class JobCreateListView(APIView):
@@ -37,6 +41,10 @@ class JobCreateListView(APIView):
                 upload_complete=True,
             )
         except FileAsset.DoesNotExist:
+            logger.warning(
+                "Job create: file %s not found or not complete for user %s",
+                data["file_id"], request.user.email,
+            )
             return Response(
                 {"detail": "File not found or upload not complete."},
                 status=status.HTTP_404_NOT_FOUND,
@@ -49,8 +57,24 @@ class JobCreateListView(APIView):
             quality_mode=data["quality_mode"],
         )
 
+        logger.info(
+            "Job created: job_id=%s, file=%s, quality=%s, user=%s",
+            job.id, file_asset.original_filename, data["quality_mode"], request.user.email,
+        )
+
         # Dispatch Celery task
-        process_document.delay(str(job.id))
+        try:
+            process_document.delay(str(job.id))
+            logger.info("Celery task dispatched for job %s", job.id)
+        except Exception as exc:
+            logger.error("Failed to dispatch Celery task for job %s: %s", job.id, exc)
+            job.status = "failed"
+            job.error_message = f"Failed to queue processing: {exc}"
+            job.save()
+            return Response(
+                {"detail": f"Job created but failed to queue: {exc}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
         return Response(JobSerializer(job).data, status=status.HTTP_201_CREATED)
 
@@ -87,6 +111,7 @@ class JobCancelView(APIView):
 
         job.status = "cancelled"
         job.save()
+        logger.info("Job cancelled: job_id=%s, user=%s", pk, request.user.email)
 
         return Response(JobSerializer(job).data)
 

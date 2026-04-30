@@ -1,3 +1,4 @@
+import logging
 import uuid as _uuid
 
 from rest_framework import generics, permissions, status
@@ -13,6 +14,8 @@ from .serializers import (
 from .storage import generate_presigned_upload_url, get_s3_client
 
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 
 class PresignUploadView(APIView):
@@ -50,6 +53,11 @@ class PresignUploadView(APIView):
             content_type=data["mime_type"],
         )
 
+        logger.info(
+            "Presigned upload URL generated: file_id=%s, user=%s, filename=%s",
+            file_asset.id, request.user.email, data["original_filename"],
+        )
+
         return Response(
             {
                 "file_id": str(file_asset.id),
@@ -76,6 +84,7 @@ class CompleteUploadView(APIView):
                 user=request.user,
             )
         except FileAsset.DoesNotExist:
+            logger.warning("Complete upload: file %s not found for user %s", data["file_id"], request.user.email)
             return Response(
                 {"detail": "File not found."},
                 status=status.HTTP_404_NOT_FOUND,
@@ -85,10 +94,14 @@ class CompleteUploadView(APIView):
         try:
             client = get_s3_client()
             client.head_object(
-                Bucket=settings.AWS_STORAGE_BUCKET_NAME,
+                Bucket=settings.S3_BUCKET_NAME,
                 Key=file_asset.storage_key,
             )
-        except Exception:
+        except Exception as exc:
+            logger.error(
+                "Complete upload: file %s not found in storage (key=%s): %s",
+                file_asset.id, file_asset.storage_key, exc,
+            )
             return Response(
                 {"detail": "File not found in storage. Upload may have failed."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -99,6 +112,8 @@ class CompleteUploadView(APIView):
 
         file_asset.upload_complete = True
         file_asset.save()
+
+        logger.info("Upload completed: file_id=%s, key=%s", file_asset.id, file_asset.storage_key)
 
         return Response(FileAssetSerializer(file_asset).data)
 

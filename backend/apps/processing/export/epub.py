@@ -78,10 +78,13 @@ def generate_epub(job_id: str) -> ExportAsset:
         text = page.cleaned_text or page.normalized_text or page.raw_text or ""
 
         # Convert plain text to HTML paragraphs
-        paragraphs = text.split("\n\n") if text else [""]
-        html_paragraphs = "\n".join(
-            f"<p>{_escape_html(p.strip())}</p>" for p in paragraphs if p.strip()
-        )
+        if text.strip():
+            paragraphs = text.split("\n\n")
+            html_paragraphs = "\n".join(
+                f"<p>{_escape_html(p.strip())}</p>" for p in paragraphs if p.strip()
+            )
+        else:
+            html_paragraphs = "<p></p>"
 
         chapter = epub.EpubHtml(
             title=f"Page {page.page_number}",
@@ -119,7 +122,7 @@ def generate_epub(job_id: str) -> ExportAsset:
 
     client = get_s3_client()
     client.put_object(
-        Bucket=settings.AWS_STORAGE_BUCKET_NAME,
+        Bucket=settings.S3_BUCKET_NAME,
         Key=storage_key,
         Body=epub_bytes,
         ContentType="application/epub+zip",

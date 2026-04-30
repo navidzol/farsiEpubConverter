@@ -6,14 +6,14 @@ from .models import User
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    list_display = ["email", "plan", "credits", "is_staff", "date_joined"]
-    list_filter = ["plan", "is_staff", "is_superuser", "is_active"]
+    list_display = ["email", "plan", "credits", "unlimited_access", "is_staff", "date_joined"]
+    list_filter = ["plan", "is_staff", "is_superuser", "is_active", "unlimited_access"]
     search_fields = ["email"]
     ordering = ["email"]
 
     fieldsets = (
         (None, {"fields": ("email", "password")}),
-        ("Profile", {"fields": ("plan", "credits", "phone")}),
+        ("Profile", {"fields": ("plan", "credits", "unlimited_access", "phone")}),
         (
             "Permissions",
             {

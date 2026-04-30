@@ -32,7 +32,7 @@ def validate_file(storage_key: str) -> dict:
 
     # Download the file into memory
     response = client.get_object(
-        Bucket=settings.AWS_STORAGE_BUCKET_NAME,
+        Bucket=settings.S3_BUCKET_NAME,
         Key=storage_key,
     )
     file_bytes = response["Body"].read()
