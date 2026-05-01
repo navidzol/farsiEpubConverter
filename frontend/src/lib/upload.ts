@@ -51,11 +51,15 @@ export async function completeUpload(fileId: string): Promise<void> {
 
 export async function createJob(
   fileId: string,
-  qualityMode: "fast" | "balanced" | "best"
+  qualityMode: "fast" | "balanced" | "best",
+  preprocessProfile: string = "auto",
+  llmProvider: string = "",
 ): Promise<CreateJobResponse> {
   const { data } = await api.post<CreateJobRawResponse>("/jobs/", {
     file_id: fileId,
     quality_mode: qualityMode,
+    preprocess_profile: preprocessProfile,
+    llm_provider: llmProvider,
   });
   return { job_id: data.id };
 }

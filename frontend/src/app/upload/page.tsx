@@ -19,6 +19,8 @@ function UploadContent() {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [qualityMode, setQualityMode] = useState<"fast" | "balanced" | "best">("balanced");
+  const [preprocessProfile, setPreprocessProfile] = useState("auto");
+  const [llmProvider, setLlmProvider] = useState("");
   const [stage, setStage] = useState<UploadStage>("idle");
   const [uploadPercent, setUploadPercent] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +66,7 @@ function UploadContent() {
       await completeUpload(file_id);
 
       setStage("creating");
-      const { job_id } = await createJob(file_id, qualityMode);
+      const { job_id } = await createJob(file_id, qualityMode, preprocessProfile, llmProvider);
 
       setStage("done");
       router.push(`/jobs/${job_id}`);
@@ -121,6 +123,44 @@ function UploadContent() {
       />
 
       <QualitySelector value={qualityMode} onChange={setQualityMode} disabled={isProcessing} />
+
+      {/* Preprocessing profile */}
+      <div className="space-y-2">
+        <label htmlFor="preprocess" className="block text-sm font-medium text-gray-700">
+          Preprocessing
+        </label>
+        <select
+          id="preprocess"
+          value={preprocessProfile}
+          onChange={(e) => setPreprocessProfile(e.target.value)}
+          disabled={isProcessing}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <option value="auto">Auto (default)</option>
+          <option value="light">Light</option>
+          <option value="aggressive">Aggressive</option>
+          <option value="book_scan">Book Scan</option>
+        </select>
+      </div>
+
+      {/* LLM Cleanup provider */}
+      <div className="space-y-2">
+        <label htmlFor="llm-provider" className="block text-sm font-medium text-gray-700">
+          LLM Cleanup
+        </label>
+        <select
+          id="llm-provider"
+          value={llmProvider}
+          onChange={(e) => setLlmProvider(e.target.value)}
+          disabled={isProcessing}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <option value="">None (default)</option>
+          <option value="anthropic">Anthropic Claude</option>
+          <option value="openai">OpenAI</option>
+          <option value="ollama">Local (Ollama)</option>
+        </select>
+      </div>
 
       {isProcessing && (
         <div className="space-y-2">

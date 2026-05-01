@@ -2,7 +2,8 @@
 
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Download, XCircle } from "lucide-react";
+import Link from "next/link";
+import { Download, XCircle, FileEdit, BarChart3 } from "lucide-react";
 import api from "@/lib/api";
 import { AuthGuard } from "@/components/layout/AuthGuard";
 import { StatusBadge } from "@/components/jobs/StatusBadge";
@@ -87,13 +88,29 @@ function JobDetailContent() {
             </button>
           )}
           {job.status === "succeeded" && (
-            <button
-              onClick={handleDownload}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
-            >
-              <Download className="w-4 h-4" />
-              Download EPUB
-            </button>
+            <>
+              <Link
+                href={`/jobs/${jobId}/preview`}
+                className="inline-flex items-center gap-2 px-4 py-2 text-indigo-700 border border-indigo-300 rounded-lg hover:bg-indigo-50 transition-colors font-medium"
+              >
+                <FileEdit className="w-4 h-4" />
+                Preview &amp; Edit
+              </Link>
+              <Link
+                href={`/jobs/${jobId}/quality`}
+                className="inline-flex items-center gap-2 px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors font-medium"
+              >
+                <BarChart3 className="w-4 h-4" />
+                Quality Report
+              </Link>
+              <button
+                onClick={handleDownload}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
+              >
+                <Download className="w-4 h-4" />
+                Download EPUB
+              </button>
+            </>
           )}
         </div>
       </div>

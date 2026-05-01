@@ -10,6 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     libgl1 \
     libglib2.0-0 \
+    libgomp1 \
     tesseract-ocr \
     tesseract-ocr-fas \
     && rm -rf /var/lib/apt/lists/*

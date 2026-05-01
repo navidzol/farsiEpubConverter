@@ -11,7 +11,9 @@ from .models import ExportAsset, Job, PageResult
 from .serializers import (
     JobCreateSerializer,
     JobSerializer,
+    PageEditSerializer,
     PageResultSerializer,
+    QualityReportSerializer,
 )
 from .tasks import process_document
 
@@ -55,6 +57,8 @@ class JobCreateListView(APIView):
             user=request.user,
             file=file_asset,
             quality_mode=data["quality_mode"],
+            preprocess_profile=data["preprocess_profile"],
+            llm_provider=data.get("llm_provider", ""),
         )
 
         logger.info(
@@ -159,3 +163,144 @@ class JobDownloadView(APIView):
                 "size_bytes": export.size_bytes,
             }
         )
+
+
+class PageEditView(APIView):
+    """Allow user to edit/correct page text before EPUB generation."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, job_pk, page_pk):
+        try:
+            page = PageResult.objects.get(
+                id=page_pk, job__id=job_pk, job__user=request.user
+            )
+        except PageResult.DoesNotExist:
+            return Response({"detail": "Page not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = PageEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        page.user_edited_text = serializer.validated_data["user_edited_text"]
+        page.save(update_fields=["user_edited_text"])
+        logger.info("Page %s edited by user %s", page_pk, request.user.email)
+        return Response(PageResultSerializer(page).data)
+
+
+class JobRegenerateEpubView(APIView):
+    """Regenerate EPUB after user edits pages."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            job = Job.objects.get(id=pk, user=request.user)
+        except Job.DoesNotExist:
+            return Response({"detail": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if job.status != "succeeded":
+            return Response(
+                {"detail": "Job must be in succeeded state to regenerate."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Delete old exports
+        ExportAsset.objects.filter(job=job).delete()
+
+        from apps.processing.export.epub import generate_epub
+        try:
+            generate_epub(str(job.id))
+            logger.info("EPUB regenerated for job %s", pk)
+            return Response(JobSerializer(job).data)
+        except Exception as exc:
+            logger.error("EPUB regeneration failed for job %s: %s", pk, exc)
+            return Response(
+                {"detail": f"Regeneration failed: {exc}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class JobQualityReportView(APIView):
+    """Get quality report for a completed job."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        try:
+            job = Job.objects.get(id=pk, user=request.user)
+        except Job.DoesNotExist:
+            return Response({"detail": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        from apps.processing.quality.metrics import compute_job_quality
+
+        # Build page_results list for compute_job_quality
+        pages = job.pages.all().order_by("page_number")
+        page_results = []
+        for p in pages:
+            text = p.cleaned_text or p.normalized_text or p.raw_text or ""
+            page_results.append({
+                "page_number": p.page_number,
+                "text": text,
+                "confidence": p.confidence or 0.0,
+            })
+        failed_count = pages.filter(status="failed").count()
+        total_time = sum(p.processing_ms or 0 for p in pages)
+
+        report = compute_job_quality(
+            page_results=page_results,
+            total_pages=pages.count(),
+            failed_pages=failed_count,
+            processing_time_ms=total_time,
+        )
+
+        # Convert dataclass to dict
+        report_dict = {
+            "total_pages": report.total_pages,
+            "processed_pages": report.processed_pages,
+            "failed_pages": report.failed_pages,
+            "avg_confidence": report.avg_confidence,
+            "total_chars": report.total_chars,
+            "total_words": report.total_words,
+            "avg_persian_ratio": report.avg_persian_ratio,
+            "pages_good": report.pages_good,
+            "pages_fair": report.pages_fair,
+            "pages_poor": report.pages_poor,
+            "pages_empty": report.pages_empty,
+            "processing_time_ms": report.processing_time_ms,
+            "page_reports": [
+                {
+                    "page_number": pr.page_number,
+                    "char_count": pr.char_count,
+                    "word_count": pr.word_count,
+                    "persian_char_ratio": pr.persian_char_ratio,
+                    "avg_confidence": pr.avg_confidence,
+                    "garbage_ratio": pr.garbage_ratio,
+                    "quality_grade": pr.quality_grade,
+                    "empty": pr.empty,
+                }
+                for pr in report.page_reports
+            ],
+        }
+        return Response(report_dict)
+
+
+class JobPreviewView(APIView):
+    """Get preview data for all pages (for the text correction editor)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        try:
+            job = Job.objects.get(id=pk, user=request.user)
+        except Job.DoesNotExist:
+            return Response({"detail": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        pages = job.pages.filter(status="succeeded").order_by("page_number")
+        preview_data = []
+        for page in pages:
+            preview_data.append({
+                "id": str(page.id),
+                "page_number": page.page_number,
+                "text": page.user_edited_text or page.cleaned_text or page.normalized_text or page.raw_text or "",
+                "raw_text": page.raw_text or "",
+                "confidence": page.confidence,
+                "quality_grade": page.quality_grade,
+                "engine_used": page.engine_used,
+                "has_user_edit": bool(page.user_edited_text),
+            })
+        return Response(preview_data)
